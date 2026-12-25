@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: vet
+        run: go vet ./...
+      - name: build
+        run: go build ./...
+      - name: unit tests
+        run: go test ./... -run 'TestSetGetDelete|TestReopen|TestEmptyValueAndBigEntry|TestFileSizeBounded|TestSnapshotDoesNotMove|TestLongLivedReader' -count=1 -v
+      - name: race detector
+        run: go test ./... -run 'TestSnapshotDoesNotMove|TestLongLivedReader' -count=1 -race
+
+  crash:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: crash at every commit point
+        run: go test ./... -run TestCrashAtEveryCommitPoint -count=1 -v
+      - name: kill -9 loop
+        env:
+          KV_CRASH_ITERATIONS: "60"
+        run: go test ./... -run TestCrashRecovery -count=1 -v -timeout 300s
+      - name: kill -9 loop through the command line demo
+        run: go run ./cmd/durable-kv crash -db /tmp/demo.db -n 30
