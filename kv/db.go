@@ -141,10 +141,9 @@ func (db *DB) Path() string { return db.path }
 // valid while writers commit new versions, because a writer never overwrites a
 // page a live Tx can reach.
 type Tx struct {
-	db     *DB
-	snap   snapshot
-	tree   *btree
-	closed bool
+	db   *DB
+	snap snapshot
+	tree *btree
 }
 
 // View runs fn against a consistent snapshot of the store. Readers do not block

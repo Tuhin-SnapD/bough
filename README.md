@@ -5,8 +5,8 @@ An embedded key-value store in Go, on one file, built to survive `kill -9`.
 A copy-on-write B+tree, two meta pages, a two-phase commit, a free list that
 reuses pages without breaking the version a crash falls back to, and snapshot
 readers that keep seeing their own version while writers commit. No
-dependencies outside the standard library. About 1,600 lines including the
-tests.
+dependencies outside the standard library: 1,300 lines of library, 630 of
+tests, 260 of command line.
 
 The point of the repo is the evidence: every durability claim below comes from a
 run you can repeat in a few seconds.
