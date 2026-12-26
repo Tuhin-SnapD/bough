@@ -1,4 +1,4 @@
-// Command durable-kv is a small command line front end for the store, plus the
+// Command bough is a small command line front end for the store, plus the
 // crash demo: it kills its own writer with SIGKILL in a loop and then checks
 // that every write the store acknowledged is still there.
 package main
@@ -14,20 +14,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Tuhin-SnapD/durable-kv/kv"
+	"github.com/Tuhin-SnapD/bough/kv"
 )
 
 func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
-	db := flag.NewFlagSet("durable-kv", flag.ExitOnError)
+	db := flag.NewFlagSet("bough", flag.ExitOnError)
 	path := db.String("db", "durable.db", "path of the store file")
 	args := os.Args[2:]
 	switch os.Args[1] {
 	case "set":
 		if err := db.Parse(args); err != nil || db.NArg() != 2 {
-			fmt.Fprintln(os.Stderr, "usage: durable-kv set -db FILE KEY VALUE")
+			fmt.Fprintln(os.Stderr, "usage: bough set -db FILE KEY VALUE")
 			os.Exit(2)
 		}
 		store, err := kv.Open(*path)
@@ -37,7 +37,7 @@ func main() {
 		fmt.Printf("set %s\n", db.Arg(0))
 	case "get":
 		if err := db.Parse(args); err != nil || db.NArg() != 1 {
-			fmt.Fprintln(os.Stderr, "usage: durable-kv get -db FILE KEY")
+			fmt.Fprintln(os.Stderr, "usage: bough get -db FILE KEY")
 			os.Exit(2)
 		}
 		store, err := kv.Open(*path)
@@ -53,7 +53,7 @@ func main() {
 		fmt.Println()
 	case "del":
 		if err := db.Parse(args); err != nil || db.NArg() != 1 {
-			fmt.Fprintln(os.Stderr, "usage: durable-kv del -db FILE KEY")
+			fmt.Fprintln(os.Stderr, "usage: bough del -db FILE KEY")
 			os.Exit(2)
 		}
 		store, err := kv.Open(*path)
@@ -118,7 +118,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `usage: durable-kv <command> [-db FILE] [args]
+	fmt.Fprint(os.Stderr, `usage: bough <command> [-db FILE] [args]
 
   set KEY VALUE   store a value and wait for it to be durable
   get KEY         print a value

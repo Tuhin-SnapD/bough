@@ -2,10 +2,9 @@
 // single file, with two meta pages and a two-phase commit, so that a crash
 // leaves either the previous version of the store or the new one, never a mix.
 //
-// It is the free half of "Build Your Own Database From Scratch in Go" by
-// James Smith (https://build-your-own.org/database/), chapters 1-6: a
-// B+tree, crash recovery, and an append-only KV store. Free-list page reuse
-// and everything built on top of it (tables, transactions, SQL) are not here.
+// What is here is the storage half of a database: pages, a B+tree, crash
+// recovery and free-space reuse. There is no query layer, no SQL and no
+// multi-key transactions; the open issues list what would come next.
 package kv
 
 import (

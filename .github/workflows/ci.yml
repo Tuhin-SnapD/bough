@@ -39,4 +39,4 @@ jobs:
           KV_CRASH_ITERATIONS: "60"
         run: go test ./... -run TestCrashRecovery -count=1 -v -timeout 300s
       - name: kill -9 loop through the command line demo
-        run: go run ./cmd/durable-kv crash -db /tmp/demo.db -n 30
+        run: go run ./cmd/bough crash -db /tmp/demo.db -n 30

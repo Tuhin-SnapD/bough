@@ -1,4 +1,4 @@
-# durable-kv
+# bough
 
 An embedded key-value store in Go, on one file, built to survive `kill -9`.
 
@@ -34,7 +34,7 @@ $ go test ./kv/ -v
     space_test.go:60: 3000 keys, 10 rewrites: file 167936 -> 167936 bytes, pages 41 -> 41, reusable pages 2, pending 4, list pages 2
 --- PASS: TestFileSizeBounded (3.07s)
 PASS
-ok  	github.com/Tuhin-SnapD/durable-kv/kv	6.277s
+ok  	github.com/Tuhin-SnapD/bough/kv	6.277s
 ```
 
 Read those three lines as three separate claims:
@@ -54,7 +54,7 @@ Read those three lines as three separate claims:
 There is also a demo you can run without reading any code:
 
 ```
-$ go run ./cmd/durable-kv crash -db /tmp/demo.db -n 12
+$ go run ./cmd/bough crash -db /tmp/demo.db -n 12
 kill  1: 174 keys acknowledged, 174 in the tree, file sound
 kill  2: 818 keys acknowledged, 818 in the tree, file sound
 ...
@@ -87,9 +87,9 @@ err = db.View(func(tx *kv.Tx) error {             // consistent snapshot
 ```
 
 ```
-go run ./cmd/durable-kv set -db /tmp/x.db hello world
-go run ./cmd/durable-kv get -db /tmp/x.db hello
-go run ./cmd/durable-kv verify -db /tmp/x.db
+go run ./cmd/bough set -db /tmp/x.db hello world
+go run ./cmd/bough get -db /tmp/x.db hello
+go run ./cmd/bough verify -db /tmp/x.db
 ```
 
 ## How it works
@@ -145,14 +145,14 @@ in place and a torn one has to be detectable.
 
 The open issues list the ones worth doing next.
 
-## Where this comes from
+## Scope
 
-The free half of [Build Your Own Database From Scratch in Go](https://build-your-own.org/database/)
-by James Smith: a B+tree, crash recovery, an append-only KV store, and the free
-list. The paid half of that book (tables, transactions, SQL) is not here and
-nothing in this repo pretends to be it. The code is written from the ideas in
-those chapters, with the crash tests, the snapshot readers and the free-list
-generation rule as additions.
+This is the storage half of a database: pages, a B+tree, crash recovery and
+free-space reuse, with the tests that make each of those claims checkable.
+There is no query layer, no SQL, no multi-key transaction and no secondary
+index. That is a deliberate line, not an oversight: a store that is honest
+about its edges is more useful than one that half-implements the layer above.
+The open issues are the next pieces worth having.
 
 ## Licence
 
