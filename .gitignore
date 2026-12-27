@@ -1,4 +1,45 @@
+# Database files & crash-demo artifacts
 *.db
 *.db.ack
+*.db.bak
+*.db.tmp
+
+# Built binaries
 /bough
 /bough.exe
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+/bin/
+/dist/
+
+# Go test, coverage & profiling outputs
+*.test
+*.out
+coverage.*
+*.prof
+*.trace
+
+# Go workspace (local development)
+go.work
+go.work.sum
+
+# Logs & local environment
+*.log
+.env
+.env.*
+!.env.example
+
+# Editor & IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
