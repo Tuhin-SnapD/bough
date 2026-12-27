@@ -11,6 +11,8 @@
 
 <br />
 
+<img src="docs/cli-demo.gif" alt="bough set, get, keys and stats in a terminal" width="100%" />
+
 <img src="docs/ui-storage.png" alt="bough Storage & Page Map Web UI showing active/fallback meta pages, two-phase commit pipeline, and two-generation free list" width="100%" />
 
 <p><sub>Live Storage &amp; Page Map explorer backed directly by the real <code>kv</code> engine — inspecting active/fallback meta slots, CRC-32 checksums, the two-phase commit path, and the two-generation free list.</sub></p>
