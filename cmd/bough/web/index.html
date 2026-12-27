@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>bough — CoW B+Tree Storage Explorer</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v18"/>
+          <path d="M12 8l6-3"/>
+          <path d="M12 13l-6-3"/>
+          <path d="M12 16l6-3"/>
+          <circle cx="18" cy="5" r="1.7" fill="currentColor"/>
+          <circle cx="6" cy="10" r="1.7" fill="currentColor"/>
+          <circle cx="18" cy="13" r="1.7" fill="currentColor"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">bough <span class="brand-sub">4 KB CoW B+Tree Explorer</span></div>
+        <div class="db-path mono" id="dbPath">loading…</div>
+      </div>
+    </div>
+
+    <div class="status-pills">
+      <div class="pill" id="pillMeta" title="Active meta slot and commit sequence">
+        <span class="dot dot-active"></span>
+        <span class="mono" id="pillMetaText">Slot —</span>
+      </div>
+      <button class="pill pill-btn" id="btnVerifyTop" title="Run db.Verify() structural invariant check">
+        <span class="dot dot-ok" id="pillVerifyDot"></span>
+        <span id="pillVerifyText">Checking…</span>
+      </button>
+      <div class="pill pill-readers" id="pillReaders" hidden title="Live MVCC snapshots pause free-list reuse">
+        <span class="dot dot-warn"></span>
+        <span id="pillReadersText">0 readers</span>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <button class="btn btn-sm" id="btnQuickSeed" title="Insert 60 sample keys to trigger splits & free-list reuse">Seed 60</button>
+      <a class="btn btn-sm" href="/api/db/export" title="Download the raw single-file .db">Export .db</a>
+      <button class="btn btn-sm btn-danger-ghost" id="btnResetDb" title="Delete and recreate the store file">Reset</button>
+    </div>
+  </header>
+
+  <section class="diff-strip" id="diffStrip">
+    <div class="diff-label">LAST COMMIT</div>
+    <div class="diff-body" id="diffBody">
+      <span class="muted">No writes performed in this session yet — try <strong>Set</strong>, <strong>Del</strong>, or <strong>Seed 60</strong> to watch copy-on-write page allocation &amp; meta-slot flipping live.</span>
+    </div>
+  </section>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="storage">Storage &amp; Page Map</button>
+    <button class="tab" data-tab="tree">KV Console &amp; B+Tree</button>
+    <button class="tab" data-tab="mvcc">MVCC Snapshots</button>
+    <button class="tab" data-tab="crash">Crash Lab</button>
+    <button class="tab" data-tab="bench">Reuse Benchmark</button>
+    <button class="tab" data-tab="log">Commit Log</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: STORAGE & PAGE MAP -->
+    <section class="tab-panel active" id="tab-storage">
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">File Size</div>
+          <div class="kpi-value mono" id="kpiFileSize">—</div>
+          <div class="kpi-sub mono" id="kpiPages">— pages × 4096 B</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Keys / Tree</div>
+          <div class="kpi-value mono" id="kpiKeys">—</div>
+          <div class="kpi-sub mono" id="kpiTreeShape">—</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Reusable Free</div>
+          <div class="kpi-value mono accent-teal" id="kpiReusable">—</div>
+          <div class="kpi-sub">safe to overwrite now</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Pending Quarantine</div>
+          <div class="kpi-value mono accent-orange" id="kpiPending">—</div>
+          <div class="kpi-sub">wait 1 commit for fallback</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Free-List Chain</div>
+          <div class="kpi-value mono accent-violet" id="kpiChain">—</div>
+          <div class="kpi-sub">510 IDs / 4 KB page</div>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="card meta-card" id="metaCardA"></div>
+        <div class="card meta-card" id="metaCardB"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Two-Phase Commit &amp; Two-Generation Free List</h2>
+            <p class="card-desc">Every commit writes new CoW pages, fsyncs data, flips the inactive meta slot with a CRC-32, and fsyncs again. Dropped pages spend one commit on <strong>pending</strong> because the previous meta slot can still reach them.</p>
+          </div>
+        </div>
+        <div class="pipeline-grid">
+          <div class="pipeline-box" id="pipeWrite">
+            <div class="step-num">1</div>
+            <div class="step-title">Write New CoW Pages</div>
+            <div class="step-detail mono" id="pipeWriteDetail">leaves, internals &amp; chain pages</div>
+          </div>
+          <div class="pipeline-arrow">→</div>
+          <div class="pipeline-box" id="pipeSync1">
+            <div class="step-num">2</div>
+            <div class="step-title">fsync(data)</div>
+            <div class="step-detail">pages durable before pointer flip</div>
+          </div>
+          <div class="pipeline-arrow">→</div>
+          <div class="pipeline-box" id="pipeMeta">
+            <div class="step-num">3</div>
+            <div class="step-title">Write Meta Slot (seq % 2)</div>
+            <div class="step-detail mono" id="pipeMetaDetail">alternate page 0 / 1 + CRC-32</div>
+          </div>
+          <div class="pipeline-arrow">→</div>
+          <div class="pipeline-box" id="pipeSync2">
+            <div class="step-num">4</div>
+            <div class="step-title">fsync(meta)</div>
+            <div class="step-detail mono" id="pipeSync2Detail">commit acknowledged</div>
+          </div>
+        </div>
+
+        <div class="freelist-flow">
+          <div class="fl-col">
+            <div class="fl-head">
+              <span class="dot dot-pending"></span>
+              Pending List <span class="mono" id="flPendingCount">(0)</span>
+            </div>
+            <div class="fl-hint">Reachable from fallback meta — never overwritten yet</div>
+            <div class="chip-list" id="flPendingChips"></div>
+          </div>
+          <div class="fl-arrow" title="Promoted on next commit">→<span>+1 commit</span></div>
+          <div class="fl-col">
+            <div class="fl-head">
+              <span class="dot dot-reusable"></span>
+              Reusable List <span class="mono" id="flReusableCount">(0)</span>
+            </div>
+            <div class="fl-hint">Unreachable from any committed version — ready to reuse</div>
+            <div class="chip-list" id="flReusableChips"></div>
+          </div>
+          <div class="fl-arrow">→<span>allocated by</span></div>
+          <div class="fl-col">
+            <div class="fl-head">
+              <span class="dot dot-chain"></span>
+              Chain Pages <span class="mono" id="flChainCount">(0)</span>
+            </div>
+            <div class="fl-hint">On-disk <code>bnFree</code> pages holding the two lists</div>
+            <div class="chip-list" id="flChainChips"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Physical 4 KB Page Map</h2>
+            <p class="card-desc">Every tile is one exact 4,096-byte page in the file. Click any page to decode its structure and inspect the raw hex dump.</p>
+          </div>
+          <div class="seg-group" id="overlayModes">
+            <button class="seg active" data-overlay="normal">All Roles</button>
+            <button class="seg" data-overlay="active">Active Tree</button>
+            <button class="seg" data-overlay="fallback">Fallback Tree</button>
+            <button class="seg" data-overlay="diff">Last Commit Diff</button>
+          </div>
+        </div>
+
+        <div class="legend">
+          <span><i class="swatch role-meta_active"></i>Meta (active)</span>
+          <span><i class="swatch role-meta_prev"></i>Meta (fallback)</span>
+          <span><i class="swatch role-meta_corrupt"></i>Meta (corrupt)</span>
+          <span><i class="swatch role-internal"></i>Internal</span>
+          <span><i class="swatch role-leaf"></i>Leaf</span>
+          <span><i class="swatch role-free_chain"></i>Reusable chain</span>
+          <span><i class="swatch role-pending_chain"></i>Pending chain</span>
+          <span><i class="swatch role-reusable"></i>Reusable free</span>
+          <span><i class="swatch role-pending"></i>Pending free</span>
+          <span><i class="swatch role-unreferenced"></i>Unreferenced</span>
+        </div>
+
+        <div class="pagemap" id="pageMap"></div>
+        <div class="pagemap-foot muted" id="pageMapNote"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: KV CONSOLE & B+TREE -->
+    <section class="tab-panel" id="tab-tree">
+      <div class="kv-layout">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>KV Operations</h2>
+              <p class="card-desc">Writes fsync immediately and show exact CoW changes. Lookups trace every node visited from root to leaf.</p>
+            </div>
+          </div>
+          <form id="kvForm" class="kv-form" autocomplete="off">
+            <label class="field">
+              <div class="field-label">
+                <span>Key</span>
+                <span class="mono muted" id="keyByteCount">0 / 1024 B</span>
+              </div>
+              <input type="text" id="inputKey" placeholder="e.g. user:0042" required />
+            </label>
+            <label class="field">
+              <div class="field-label">
+                <span>Value</span>
+                <span class="mono muted" id="valByteCount">0 / 2048 B</span>
+              </div>
+              <textarea id="inputVal" rows="2" placeholder="value (entry key+val ≤ 2039 B)"></textarea>
+            </label>
+            <div class="entry-meter">
+              <div class="meter-track"><div class="meter-fill" id="entryMeterFill"></div></div>
+              <span class="mono muted" id="entryByteCount">entry: 0 / 2039 B</span>
+            </div>
+            <div class="btn-row">
+              <button type="submit" class="btn btn-primary" id="btnSet">Set (fsync)</button>
+              <button type="button" class="btn" id="btnGet">Get &amp; Trace</button>
+              <button type="button" class="btn btn-danger" id="btnDel">Delete</button>
+            </div>
+          </form>
+
+          <div class="trace-box" id="traceBox" hidden>
+            <div class="trace-head">
+              <strong>Lookup Trace</strong>
+              <button class="btn-link" id="btnClearTrace">Clear</button>
+            </div>
+            <div id="traceContent"></div>
+          </div>
+
+          <hr class="sep" />
+
+          <div class="seed-row">
+            <input type="text" id="seedPrefix" value="user:" placeholder="prefix" />
+            <input type="number" id="seedCount" value="50" min="1" max="1000" />
+            <button type="button" class="btn btn-sm" id="btnSeedCustom">Seed N</button>
+            <button type="button" class="btn btn-sm" id="btnOverwriteCustom">Rewrite N</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Sorted Keys (<code>Tx.Ascend</code>)</h2>
+              <p class="card-desc" id="keysSummary">—</p>
+            </div>
+            <input type="text" id="keysFilter" class="filter-input" placeholder="prefix filter…" />
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Key</th>
+                  <th>Value</th>
+                  <th class="num">Size</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="keysTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Live B+Tree Structure</h2>
+            <p class="card-desc">Every node maps 1:1 to a 4 KB page. Orange glow = last lookup trace path; green border = modified in last commit. Click any node to open the Page Inspector.</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-sm" id="btnTreeZoomOut">−</button>
+            <span class="mono muted" id="treeZoomLabel">100%</span>
+            <button class="btn btn-sm" id="btnTreeZoomIn">+</button>
+            <button class="btn btn-sm" id="btnTreeReset">Reset</button>
+          </div>
+        </div>
+        <div class="tree-viewport" id="treeViewport">
+          <div class="tree-empty muted" id="treeEmpty">Store is empty (root = 0). Insert a key or click <strong>Seed 60</strong>.</div>
+          <svg id="treeSvg" class="tree-svg"></svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: MVCC SNAPSHOTS -->
+    <section class="tab-panel" id="tab-mvcc">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Snapshot Readers (<code>db.View</code>)</h2>
+            <p class="card-desc">Pin a real open <code>*kv.Tx</code> goroutine holding an immutable version of the tree. While any snapshot is live, <code>newPage()</code> refuses to overwrite reusable free-list pages and appends instead.</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btnPinSnap">Pin Live Snapshot</button>
+            <button class="btn" id="btnMvccMutate">Write 10 Mutations</button>
+          </div>
+        </div>
+
+        <div class="mvcc-banner" id="mvccBanner">
+          <span class="dot dot-ok" id="mvccDot"></span>
+          <span id="mvccBannerText">0 active snapshots — writer is free to reuse pages from the free list.</span>
+        </div>
+
+        <div class="snap-grid" id="snapGrid"></div>
+      </div>
+
+      <div class="card" id="snapCompareCard" hidden>
+        <div class="card-head">
+          <div>
+            <h2 id="snapCompareTitle">Snapshot vs Live</h2>
+            <p class="card-desc" id="snapCompareDesc"></p>
+          </div>
+          <button class="btn btn-sm" id="btnCloseCompare">Close Comparison</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Key</th>
+                <th>Status</th>
+                <th>Pinned Snapshot</th>
+                <th>Live DB (Newest)</th>
+              </tr>
+            </thead>
+            <tbody id="snapCompareTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: CRASH LAB -->
+    <section class="tab-panel" id="tab-crash">
+      <div class="crash-grid">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>1. Real <code>SIGKILL</code> Loop</h2>
+              <p class="card-desc">Spawns <code>bough crash-worker</code> on a scratch DB, kills it mid-write with <code>Process.Kill()</code>, reopens, and verifies every acknowledged key and tree invariant.</p>
+            </div>
+          </div>
+          <div class="control-bar">
+            <label>Kills: <input type="number" id="crashN" value="12" min="1" max="30" /></label>
+            <button class="btn btn-primary" id="btnRunCrashDemo">Run SIGKILL Demo</button>
+          </div>
+          <div class="progress-wrap" id="crashProgressWrap" hidden>
+            <div class="progress-bar"><div class="progress-fill" id="crashProgressFill"></div></div>
+            <span class="mono" id="crashProgressText">0 / 0</span>
+          </div>
+          <div class="log-box mono" id="crashDemoLog">Click “Run SIGKILL Demo” to fork and kill live writer processes.</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>2. Torn Meta Page Fallback</h2>
+              <p class="card-desc">Corrupts a single byte in the newest meta slot on a scratch DB, inspects the raw broken file before recovery, then reopens with <code>kv.Open()</code> to prove automatic fallback.</p>
+            </div>
+          </div>
+          <div class="control-bar">
+            <label>Corrupt byte in:
+              <select id="tornTarget">
+                <option value="crc">CRC-32 checksum (offset 44)</option>
+                <option value="magic">Magic "KVD1" (offset 0)</option>
+                <option value="seq">Sequence # (offset 4)</option>
+                <option value="root">Root page ID (offset 12)</option>
+              </select>
+            </label>
+            <button class="btn btn-primary" id="btnRunTorn">Corrupt &amp; Recover</button>
+          </div>
+          <div id="tornResult" class="torn-result muted">Choose a meta field and run the experiment.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>3. Crash at Every Commit Point</h2>
+            <p class="card-desc">Deterministic simulation using <code>kv</code>'s <code>crashAfter</code> hook: stops a 41st write at every single point in <code>commit()</code> — before the first write, after each page write, after data fsync, after meta write, and after meta fsync — then reopens and verifies.</p>
+          </div>
+          <button class="btn btn-primary" id="btnRunCrashPoints">Run Commit-Point Sweep</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Commit Point</th>
+                <th>Recovered Slot</th>
+                <th>Seq (base → got)</th>
+                <th>Keys (base → got)</th>
+                <th>41st Key</th>
+                <th>Acked Intact</th>
+                <th>Verify</th>
+              </tr>
+            </thead>
+            <tbody id="crashPointsTbody">
+              <tr><td colspan="8" class="muted">Click “Run Commit-Point Sweep” to test every point in the commit path.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: REUSE BENCHMARK -->
+    <section class="tab-panel" id="tab-bench">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Space Reuse vs Append-Only Growth</h2>
+            <p class="card-desc">Runs bulk inserts followed by full rewrite rounds on a scratch DB (same idea as <code>TestFileSizeBounded</code>), streaming real file size &amp; page counts alongside the estimated size without a free list.</p>
+          </div>
+          <div class="control-bar">
+            <label>Keys: <input type="number" id="benchKeys" value="150" min="20" max="600" /></label>
+            <label>Rounds: <input type="number" id="benchRounds" value="8" min="2" max="15" /></label>
+            <button class="btn btn-primary" id="btnRunBench">Run Benchmark</button>
+          </div>
+        </div>
+        <div class="bench-summary" id="benchSummary"></div>
+        <div class="chart-wrap">
+          <svg id="benchChart" class="bench-chart" viewBox="0 0 820 280" preserveAspectRatio="none"></svg>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Round</th>
+                <th class="num">Actual File</th>
+                <th class="num">Est. No Free List</th>
+                <th class="num">Pages</th>
+                <th class="num">Reusable</th>
+                <th class="num">Pending</th>
+                <th class="num">Chain</th>
+                <th class="num">Height</th>
+                <th>Verify</th>
+              </tr>
+            </thead>
+            <tbody id="benchTbody">
+              <tr><td colspan="9" class="muted">Click “Run Benchmark” to measure real free-list space reuse.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: COMMIT LOG -->
+    <section class="tab-panel" id="tab-log">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Session CoW Commit History</h2>
+            <p class="card-desc">Every mutating operation performed in this UI session, with exact slot flips, page reuse, pending quarantine, and file growth.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Op</th>
+                <th>Key</th>
+                <th>Seq</th>
+                <th>Meta Slot</th>
+                <th>Root</th>
+                <th>Pages</th>
+                <th>Reused / Appended</th>
+                <th>Pending / Promoted</th>
+                <th class="num">Δ Size</th>
+                <th class="num">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="logTbody">
+              <tr><td colspan="11" class="muted">No commits recorded yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- SLIDE-OVER PAGE INSPECTOR DRAWER -->
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+  <aside class="drawer" id="pageDrawer" aria-label="Page Inspector">
+    <div class="drawer-head">
+      <div>
+        <div class="drawer-title mono" id="drawerTitle">Page —</div>
+        <div class="drawer-sub" id="drawerBadges"></div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-sm" id="btnPrevPage" title="Previous page">‹</button>
+        <button class="btn btn-sm" id="btnNextPage" title="Next page">›</button>
+        <button class="btn btn-sm" id="btnCloseDrawer" title="Close (Esc)">✕</button>
+      </div>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+  </aside>
+
+  <div class="toast-wrap" id="toastWrap"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

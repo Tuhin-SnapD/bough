@@ -106,6 +106,13 @@ func main() {
 			os.Exit(2)
 		}
 		check(crashDemo(*path, *n))
+	case "ui":
+		addr := db.String("addr", "127.0.0.1:8080", "listen address for the web UI")
+		openBrowser := db.Bool("open", false, "open the UI in the default browser")
+		if err := db.Parse(args); err != nil {
+			os.Exit(2)
+		}
+		check(runUI(*path, *addr, *openBrowser))
 	case "crash-worker":
 		ack := db.String("ack", "", "ack file the worker appends to")
 		if err := db.Parse(args); err != nil || *ack == "" {
@@ -127,6 +134,7 @@ func usage() {
   stats           print page and key counts
   verify          check every structural invariant
   crash -n N      kill the writer with SIGKILL N times and check nothing acknowledged was lost
+  ui -addr ADDR   launch the interactive web UI to inspect and operate the store
 
 `)
 	os.Exit(2)
