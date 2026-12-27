@@ -5,8 +5,8 @@
 **A crash-safe, single-file embedded key-value store in pure Go — complete with a live 4 KB storage & B+tree explorer UI.**
 
 [![Go Version](https://img.shields.io/badge/go-1.21%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
-[![Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-22c55e?style=flat-square)](go.mod)
-[![CI](https://img.shields.io/github/actions/workflow/status/Tuhin-SnapD/bough/ci.yml?branch=main&style=flat-square&label=ci)](.github/workflows/ci.yml)
+[![Dependencies](https://img.shields.io/badge/dependencies-stdlib_only-22c55e?style=flat-square)](go.mod)
+[![CI](https://github.com/Tuhin-SnapD/bough/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Tuhin-SnapD/bough/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-38bdf8?style=flat-square)](LICENSE)
 
 <br />
