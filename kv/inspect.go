@@ -938,7 +938,7 @@ func SimulateCrashPoints() ([]CommitPointResult, error) {
 		baseSlot := int(baseSeq % 2)
 		baseKeys := len(acked)
 
-		crashAfter, crashCount = point, 0
+		db.crashAfter, db.crashCount = point, 0
 		var hitName string
 		crashed := func() bool {
 			defer func() {
@@ -949,7 +949,7 @@ func SimulateCrashPoints() ([]CommitPointResult, error) {
 			_ = db.Set([]byte("key-crash"), []byte("value-crash"))
 			return false
 		}()
-		crashAfter = -1
+		db.crashAfter = -1
 		if hitName != "" {
 			crashed = true
 			const prefix = "kv: simulated crash at "

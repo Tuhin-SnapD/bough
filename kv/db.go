@@ -29,6 +29,9 @@ type DB struct {
 	pending map[uint64]node
 	tree    *btree
 	broken  error
+	// crashAfter is the deterministic crash hook for this store only.
+	crashAfter int
+	crashCount int
 
 	// free holds pages no committed version can reach; pendingList holds the
 	// pages freed by the previous commit, which become reusable one commit
@@ -63,7 +66,7 @@ func Open(path string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db := &DB{f: f, path: path, pending: map[uint64]node{}}
+	db := &DB{f: f, path: path, pending: map[uint64]node{}, crashAfter: -1}
 	db.p = &pager{f: f, npages: firstDataPg}
 	db.tree = &btree{get: db.getPage, new: db.newPage, del: db.release}
 
@@ -380,26 +383,20 @@ func (db *DB) newPage(n node) uint64 {
 // version intact, because no page reachable from it is ever overwritten: a page
 // freed by commit N only becomes reusable in commit N+1, by which time commit N
 // is durable and is the version a crash falls back to.
-// crashAfter is a test hook: when it is >= 0, the commit path panics at the
-// crashAfter-th point in its sequence, which is how TestCrashAtEveryCommitPoint
-// exercises every crash point deterministically.
-var (
-	crashAfter = -1
-	crashCount int
-)
-
-func crashPoint(name string) {
-	if crashAfter < 0 {
+// crashPoint is a per-store test hook: when crashAfter is >= 0, this store's
+// commit path panics at the crashAfter-th point in its sequence.
+func (db *DB) crashPoint(name string) {
+	if db.crashAfter < 0 {
 		return
 	}
-	if crashCount == crashAfter {
+	if db.crashCount == db.crashAfter {
 		panic("kv: simulated crash at " + name)
 	}
-	crashCount++
+	db.crashCount++
 }
 
 func (db *DB) commit() error {
-	crashPoint("commit start")
+	db.crashPoint("commit start")
 	// Pages dropped by this commit join the pending list, and the pending list
 	// from the previous commit becomes reusable now that the previous commit is
 	// durable. The old free list pages are dropped along with everything else.
@@ -428,13 +425,13 @@ func (db *DB) commit() error {
 			db.broken = err
 			return err
 		}
-		crashPoint("page write")
+		db.crashPoint("page write")
 	}
 	if err := db.p.sync(); err != nil {
 		db.broken = err
 		return err
 	}
-	crashPoint("after data fsync")
+	db.crashPoint("after data fsync")
 	m := meta{
 		seq:         db.meta.seq + 1,
 		root:        db.root,
@@ -446,12 +443,12 @@ func (db *DB) commit() error {
 		db.broken = err
 		return err
 	}
-	crashPoint("after meta write")
+	db.crashPoint("after meta write")
 	if err := db.p.sync(); err != nil {
 		db.broken = err
 		return err
 	}
-	crashPoint("after meta fsync")
+	db.crashPoint("after meta fsync")
 	db.meta = m
 	db.snapMu.Lock()
 	db.cur.Store(&snapshot{root: db.root, npages: db.p.npages})
