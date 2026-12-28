@@ -102,6 +102,19 @@ func Open(path string) (*DB, error) {
 			return nil, err
 		}
 		best = m
+	} else {
+		info, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return nil, err
+		}
+		required := int64(best.npages) * int64(pageSize)
+		if info.Size() < required {
+			f.Close()
+			return nil, errCorrupt(
+				"meta seq %d claims %d pages (%d bytes) but file is %d bytes",
+				best.seq, best.npages, required, info.Size())
+		}
 	}
 	db.meta = best
 	db.root = best.root
