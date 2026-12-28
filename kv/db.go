@@ -15,9 +15,10 @@ import (
 	"sync/atomic"
 )
 
-// DB is one open store. Reads and writes are serialised: the tree is
-// copy-on-write, but page reuse does not exist yet, so a single lock is the
-// honest option.
+// DB is one open store. A single writer lock serialises commits so they have
+// one ordering; readers read a committed snapshot without taking that lock.
+// The tree is copy-on-write, and pages are reused from the reusable free list
+// only while no reader snapshot is live.
 type DB struct {
 	mu      sync.Mutex
 	f       *os.File
