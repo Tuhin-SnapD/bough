@@ -305,7 +305,11 @@ func (db *DB) getPage(id uint64) (node, error) {
 	if err != nil {
 		return nil, err
 	}
-	return node(b), nil
+	n := node(b)
+	if err := validateNodeAt(id, n); err != nil {
+		return nil, err
+	}
+	return n, nil
 }
 
 // newPage allocates the next page id and holds the node until commit.

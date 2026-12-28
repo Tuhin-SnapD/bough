@@ -386,6 +386,7 @@ func (db *DB) inspectLocked() (*SnapshotInfo, error) {
 
 	// Build B+tree snapshot and mark active tree pages.
 	if db.root != 0 {
+		var walkErr error
 		var buildTree func(id uint64, depth int) *TreeNodeInfo
 		buildTree = func(id uint64, depth int) *TreeNodeInfo {
 			if id < firstDataPg || id >= db.p.npages {
@@ -393,6 +394,9 @@ func (db *DB) inspectLocked() (*SnapshotInfo, error) {
 			}
 			nd, err := db.getPage(id)
 			if err != nil {
+				if walkErr == nil {
+					walkErr = err
+				}
 				return nil
 			}
 			if depth+1 > info.TreeHeight {
@@ -473,12 +477,16 @@ func (db *DB) inspectLocked() (*SnapshotInfo, error) {
 			return tn
 		}
 		info.Tree = buildTree(db.root, 0)
+		if walkErr != nil {
+			return nil, walkErr
+		}
 	}
 
 	// Quick structural verification using the same logic as Verify.
 	if _, err := db.verifyLocked(); err != nil {
 		info.VerifyOK = false
 		info.VerifyError = err.Error()
+		return nil, err
 	} else {
 		info.VerifyOK = true
 	}
@@ -678,6 +686,11 @@ func (db *DB) ReadPage(id uint64, fullHex bool) (*PageDetail, error) {
 	b := make([]byte, pageSize)
 	if _, err := db.f.ReadAt(b, int64(id)*pageSize); err != nil {
 		return nil, err
+	}
+	if id != metaSlotA && id != metaSlotB {
+		if err := validateNodeAt(id, node(b)); err != nil {
+			return nil, err
+		}
 	}
 	info, err := db.inspectLocked()
 	if err != nil {
