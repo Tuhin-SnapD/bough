@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"io/fs"
 	"math/rand"
+	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -147,6 +150,7 @@ type uiServer struct {
 	snaps     map[int64]*pinnedSnap
 	snapOrder []int64
 	nextSnap  atomic.Int64
+	addr      string
 }
 
 func runUI(dbPath, addr string, openBrowser bool) error {
@@ -162,6 +166,7 @@ func runUI(dbPath, addr string, openBrowser bool) error {
 		db:     store,
 		dbPath: absPath,
 		snaps:  map[int64]*pinnedSnap{},
+		addr:   addr,
 	}
 	defer func() {
 		srv.closeAllSnaps()
@@ -200,6 +205,62 @@ func runUI(dbPath, addr string, openBrowser bool) error {
 		go openURL(url)
 	}
 	return http.ListenAndServe(addr, mux)
+}
+
+func (s *uiServer) hostAllowed(host string) bool {
+	if s.addr == "" {
+		return true
+	}
+	if host == s.addr {
+		return true
+	}
+	bindHost, bindPort, err := net.SplitHostPort(s.addr)
+	if err != nil {
+		return false
+	}
+	hHost, hPort, err := net.SplitHostPort(host)
+	if err != nil || hPort != bindPort {
+		return false
+	}
+	if bindHost == "" || bindHost == "0.0.0.0" || bindHost == "::" {
+		return hHost == "localhost" || hHost == "127.0.0.1" || hHost == "::1"
+	}
+	return hHost == bindHost
+}
+
+// checkOrigin rejects foreign Host headers and Origin headers that do not
+// match the UI's own origin. It writes the error response and returns false.
+func (s *uiServer) checkOrigin(w http.ResponseWriter, r *http.Request) bool {
+	if !s.hostAllowed(r.Host) {
+		writeErr(w, http.StatusForbidden, "origin is not allowed")
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || u.Host != r.Host || !s.hostAllowed(u.Host) {
+			writeErr(w, http.StatusForbidden, "origin is not allowed")
+			return false
+		}
+	}
+	return true
+}
+
+// requirePostJSON enforces same-origin plus a JSON Content-Type for mutating
+// POST endpoints, forcing a cross-origin preflight.
+func (s *uiServer) requirePostJSON(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "POST required")
+		return false
+	}
+	if !s.checkOrigin(w, r) {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeErr(w, http.StatusUnsupportedMediaType, "Content-Type application/json required")
+		return false
+	}
+	return true
 }
 
 func openURL(url string) {
@@ -547,8 +608,7 @@ func (s *uiServer) handleKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *uiServer) handleSet(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, 405, "POST required")
+	if !s.requirePostJSON(w, r) {
 		return
 	}
 	var body struct {
@@ -583,8 +643,7 @@ func (s *uiServer) handleSet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *uiServer) handleDel(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, 405, "POST required")
+	if !s.requirePostJSON(w, r) {
 		return
 	}
 	var body struct {
@@ -622,8 +681,7 @@ func (s *uiServer) handleDel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *uiServer) handleSeed(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, 405, "POST required")
+	if !s.requirePostJSON(w, r) {
 		return
 	}
 	var body struct {
@@ -682,8 +740,14 @@ func (s *uiServer) handleSeed(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *uiServer) handleReset(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, 405, "POST required")
+	if !s.requirePostJSON(w, r) {
+		return
+	}
+	var body struct {
+		Confirm string `json:"confirm"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Confirm != s.dbPath {
+		writeErr(w, http.StatusBadRequest, "reset requires {\"confirm\": \""+s.dbPath+"\"}")
 		return
 	}
 	s.closeAllSnaps()
@@ -754,6 +818,9 @@ func (s *uiServer) handleSnapshots(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		writeJSON(w, 200, map[string]any{"snapshots": s.listSnaps()})
 	case http.MethodPost:
+		if !s.requirePostJSON(w, r) {
+			return
+		}
 		var body struct {
 			Label string `json:"label"`
 		}
@@ -886,6 +953,9 @@ func (s *uiServer) handleSnapshotByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodDelete {
+		if !s.checkOrigin(w, r) {
+			return
+		}
 		s.snapMu.Lock()
 		ps, ok := s.snaps[id]
 		if ok {
@@ -921,8 +991,7 @@ func sseSend(w http.ResponseWriter, flusher http.Flusher, event string, data any
 }
 
 func (s *uiServer) handleCrashDemo(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, 405, "POST required")
+	if !s.requirePostJSON(w, r) {
 		return
 	}
 	n, _ := strconv.Atoi(r.URL.Query().Get("n"))
@@ -1019,8 +1088,7 @@ func (s *uiServer) handleCrashDemo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *uiServer) handleCrashPoints(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, 405, "POST required")
+	if !s.requirePostJSON(w, r) {
 		return
 	}
 	results, err := kv.SimulateCrashPoints()
@@ -1032,8 +1100,7 @@ func (s *uiServer) handleCrashPoints(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *uiServer) handleCrashTorn(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, 405, "POST required")
+	if !s.requirePostJSON(w, r) {
 		return
 	}
 	var body struct {
@@ -1158,6 +1225,9 @@ func (s *uiServer) handleBenchReuse(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *uiServer) handleExport(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePostJSON(w, r) {
+		return
+	}
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
 	data, err := os.ReadFile(s.dbPath)
