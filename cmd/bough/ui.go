@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math/rand"
@@ -91,6 +92,38 @@ type pinnedSnap struct {
 	CreatedAt time.Time
 	cmdCh     chan snapCmd
 	doneCh    chan struct{}
+	err       error
+}
+
+var errSnapshotClosed = errors.New("snapshot closed")
+
+const snapCmdWait = 500 * time.Millisecond
+
+func snapRequest(ps *pinnedSnap, cmd snapCmd) (any, error) {
+	timer := time.NewTimer(snapCmdWait)
+	defer timer.Stop()
+	select {
+	case ps.cmdCh <- cmd:
+	case <-ps.doneCh:
+		return nil, errSnapshotClosed
+	case <-timer.C:
+		return nil, fmt.Errorf("snapshot %d timed out", ps.ID)
+	}
+	select {
+	case rep := <-cmd.reply:
+		return rep, nil
+	case <-ps.doneCh:
+		return nil, errSnapshotClosed
+	case <-time.After(snapCmdWait):
+		return nil, fmt.Errorf("snapshot %d timed out", ps.ID)
+	}
+}
+
+func waitSnapDone(ps *pinnedSnap) {
+	select {
+	case <-ps.doneCh:
+	case <-time.After(snapCmdWait):
+	}
 }
 
 type snapSummary struct {
@@ -340,8 +373,8 @@ func (s *uiServer) closeAllSnaps() {
 	s.snapOrder = nil
 	s.snapMu.Unlock()
 	for _, ps := range list {
-		ps.cmdCh <- snapCmd{kind: "close", reply: make(chan any, 1)}
-		<-ps.doneCh
+		_, _ = snapRequest(ps, snapCmd{kind: "close", reply: make(chan any, 1)})
+		waitSnapDone(ps)
 	}
 }
 
@@ -391,7 +424,11 @@ func (s *uiServer) handleKeys(w http.ResponseWriter, r *http.Request) {
 		}
 		rep, err := s.querySnapshotKeys(txID, prefix, offset, limit)
 		if err != nil {
-			writeErr(w, 404, err.Error())
+			code := 404
+			if errors.Is(err, errSnapshotClosed) {
+				code = 410
+			}
+			writeErr(w, code, err.Error())
 			return
 		}
 		writeJSON(w, 200, rep)
@@ -443,8 +480,13 @@ func (s *uiServer) querySnapshotKeys(id int64, prefix string, offset, limit int)
 		return nil, fmt.Errorf("snapshot %d not found", id)
 	}
 	repCh := make(chan any, 1)
-	ps.cmdCh <- snapCmd{kind: "keys", prefix: prefix, offset: offset, limit: limit, reply: repCh}
-	res := (<-repCh).(*snapKeysReply)
+	resAny, err := snapRequest(ps, snapCmd{
+		kind: "keys", prefix: prefix, offset: offset, limit: limit, reply: repCh,
+	})
+	if err != nil {
+		return nil, err
+	}
+	res := resAny.(*snapKeysReply)
 	if res.Err != nil {
 		return nil, res.Err
 	}
@@ -471,8 +513,16 @@ func (s *uiServer) handleKey(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		repCh := make(chan any, 1)
-		ps.cmdCh <- snapCmd{kind: "get", key: key, reply: repCh}
-		res := (<-repCh).(*snapGetReply)
+		resAny, err := snapRequest(ps, snapCmd{kind: "get", key: key, reply: repCh})
+		if err != nil {
+			code := 500
+			if errors.Is(err, errSnapshotClosed) {
+				code = 410
+			}
+			writeErr(w, code, err.Error())
+			return
+		}
+		res := resAny.(*snapGetReply)
 		if res.Err != nil {
 			writeErr(w, 500, res.Err.Error())
 			return
@@ -735,7 +785,7 @@ func (s *uiServer) handleSnapshots(w http.ResponseWriter, r *http.Request) {
 		ready := make(chan struct{})
 		go func() {
 			defer close(ps.doneCh)
-			_ = db.View(func(tx *kv.Tx) error {
+			ps.err = db.View(func(tx *kv.Tx) error {
 				ps.Root = tx.Root()
 				close(ready)
 				for cmd := range ps.cmdCh {
@@ -770,7 +820,19 @@ func (s *uiServer) handleSnapshots(w http.ResponseWriter, r *http.Request) {
 				return nil
 			})
 		}()
-		<-ready
+		select {
+		case <-ready:
+		case <-ps.doneCh:
+			msg := "snapshot closed"
+			if ps.err != nil {
+				msg += ": " + ps.err.Error()
+			}
+			writeErr(w, 500, msg)
+			return
+		case <-time.After(snapCmdWait):
+			writeErr(w, 500, "snapshot creation timed out")
+			return
+		}
 		s.snapMu.Lock()
 		s.snaps[id] = ps
 		s.snapOrder = append(s.snapOrder, id)
@@ -813,7 +875,11 @@ func (s *uiServer) handleSnapshotByID(w http.ResponseWriter, r *http.Request) {
 		prefix := r.URL.Query().Get("prefix")
 		rep, err := s.querySnapshotKeys(id, prefix, 0, 1000)
 		if err != nil {
-			writeErr(w, 404, err.Error())
+			code := 404
+			if errors.Is(err, errSnapshotClosed) {
+				code = 410
+			}
+			writeErr(w, code, err.Error())
 			return
 		}
 		writeJSON(w, 200, rep)
@@ -823,7 +889,6 @@ func (s *uiServer) handleSnapshotByID(w http.ResponseWriter, r *http.Request) {
 		s.snapMu.Lock()
 		ps, ok := s.snaps[id]
 		if ok {
-			delete(s.snaps, id)
 			nextOrder := s.snapOrder[:0]
 			for _, oid := range s.snapOrder {
 				if oid != id {
@@ -837,8 +902,8 @@ func (s *uiServer) handleSnapshotByID(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 404, "snapshot not found")
 			return
 		}
-		ps.cmdCh <- snapCmd{kind: "close", reply: make(chan any, 1)}
-		<-ps.doneCh
+		_, _ = snapRequest(ps, snapCmd{kind: "close", reply: make(chan any, 1)})
+		waitSnapDone(ps)
 
 		s.dbMu.Lock()
 		updated, _ := s.db.Inspect()
