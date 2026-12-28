@@ -167,9 +167,10 @@ func (db *DB) Path() string { return db.path }
 // valid while writers commit new versions, because a writer never overwrites a
 // page a live Tx can reach.
 type Tx struct {
-	db   *DB
-	snap snapshot
-	tree *btree
+	db       *DB
+	snap     snapshot
+	tree     *btree
+	writable bool
 }
 
 // View runs fn against a consistent snapshot of the store. Readers do not block
@@ -208,12 +209,55 @@ func (tx *Tx) Get(key []byte) ([]byte, bool, error) {
 	if len(key) == 0 {
 		return nil, false, fmt.Errorf("kv: empty key")
 	}
+	if tx.writable {
+		return tx.db.tree.lookup(tx.db.root, key)
+	}
 	return tx.tree.lookup(tx.snap.root, key)
+}
+
+// Set buffers a write in a writable transaction. It is only valid inside
+// Update; read-only Tx values return an error.
+func (tx *Tx) Set(key, val []byte) error {
+	if !tx.writable {
+		return fmt.Errorf("kv: Tx is read-only")
+	}
+	if err := checkLimit(key, val); err != nil {
+		return err
+	}
+	st := tx.db.snapshotTxn()
+	if err := tx.db.setInTxn(key, val); err != nil {
+		tx.db.restoreTxn(st)
+		return err
+	}
+	return nil
+}
+
+// Del buffers a deletion in a writable transaction and reports whether the key
+// was present.
+func (tx *Tx) Del(key []byte) (bool, error) {
+	if !tx.writable {
+		return false, fmt.Errorf("kv: Tx is read-only")
+	}
+	if len(key) == 0 {
+		return false, fmt.Errorf("kv: empty key")
+	}
+	st := tx.db.snapshotTxn()
+	ok, err := tx.db.delInTxn(key)
+	if err != nil {
+		tx.db.restoreTxn(st)
+		return false, err
+	}
+	return ok, nil
 }
 
 // Root reports the page id this snapshot starts from, which is also a stable
 // name for the version.
-func (tx *Tx) Root() uint64 { return tx.snap.root }
+func (tx *Tx) Root() uint64 {
+	if tx.writable {
+		return tx.db.root
+	}
+	return tx.snap.root
+}
 
 // Get returns the value for key and whether the key is present, reading the
 // newest committed version.
@@ -280,23 +324,29 @@ func (db *DB) Set(key, val []byte) error {
 	if err := checkLimit(key, val); err != nil {
 		return err
 	}
+	st := db.snapshotTxn()
+	if err := db.setInTxn(key, val); err != nil {
+		db.restoreTxn(st)
+		return err
+	}
+	return db.commit()
+}
+
+func (db *DB) setInTxn(key, val []byte) error {
 	if db.root == 0 {
 		leaf := newLeaf()
 		off := leafAppend(leaf, headSize, key, val)
 		_ = off
 		leaf.setNkeys(1)
 		db.root = db.newPage(leaf)
-		return db.commit()
+		return nil
 	}
-	st := db.snapshotTxn()
 	root, err := db.getPage(db.root)
 	if err != nil {
-		db.restoreTxn(st)
 		return err
 	}
 	nroot, err := db.tree.insert(root, key, val)
 	if err != nil {
-		db.restoreTxn(st)
 		return err
 	}
 	if overfull(nroot) {
@@ -309,7 +359,7 @@ func (db *DB) Set(key, val []byte) error {
 	}
 	db.release(db.root)
 	db.root = db.newPage(nroot)
-	return db.commit()
+	return nil
 }
 
 // Del removes key, reporting whether it was there.
@@ -326,14 +376,28 @@ func (db *DB) Del(key []byte) (bool, error) {
 		return false, nil
 	}
 	st := db.snapshotTxn()
-	root, err := db.getPage(db.root)
+	ok, err := db.delInTxn(key)
 	if err != nil {
 		db.restoreTxn(st)
 		return false, err
 	}
+	if !ok {
+		db.restoreTxn(st)
+		return false, nil
+	}
+	return true, db.commit()
+}
+
+func (db *DB) delInTxn(key []byte) (bool, error) {
+	if db.root == 0 {
+		return false, nil
+	}
+	root, err := db.getPage(db.root)
+	if err != nil {
+		return false, err
+	}
 	nroot, ok, err := db.tree.delete(root, key)
 	if err != nil || !ok {
-		db.restoreTxn(st)
 		return false, err
 	}
 	oldRoot := db.root
@@ -349,7 +413,30 @@ func (db *DB) Del(key []byte) (bool, error) {
 		db.release(oldRoot)
 		db.root = db.newPage(nroot)
 	}
-	return true, db.commit()
+	return true, nil
+}
+
+// Update runs fn against a writable transaction and commits once if fn returns
+// nil. If fn returns an error, all buffered pages and state changes are
+// discarded and the store is left untouched.
+func (db *DB) Update(fn func(*Tx) error) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if db.broken != nil {
+		return db.broken
+	}
+	st := db.snapshotTxn()
+	tx := &Tx{
+		db:       db,
+		snap:     snapshot{root: db.root, npages: db.p.npages},
+		tree:     db.tree,
+		writable: true,
+	}
+	if err := fn(tx); err != nil {
+		db.restoreTxn(st)
+		return err
+	}
+	return db.commit()
 }
 
 // getPage reads a page, preferring one written by the transaction in progress.
