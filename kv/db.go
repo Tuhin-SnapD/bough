@@ -225,6 +225,45 @@ func (db *DB) Get(key []byte) ([]byte, bool, error) {
 	return v, ok, err
 }
 
+// txnState captures all mutable transaction state so a failed Set/Del can leave
+// the store exactly as it was before the write began.
+type txnState struct {
+	root     uint64
+	pending  map[uint64]node
+	free     []uint64
+	freed    []uint64
+	freedSet map[uint64]bool
+	npages   uint64
+}
+
+func (db *DB) snapshotTxn() txnState {
+	pending := make(map[uint64]node, len(db.pending))
+	for id, n := range db.pending {
+		pending[id] = n
+	}
+	freedSet := make(map[uint64]bool, len(db.freedSet))
+	for id, v := range db.freedSet {
+		freedSet[id] = v
+	}
+	return txnState{
+		root:     db.root,
+		pending:  pending,
+		free:     append([]uint64(nil), db.free...),
+		freed:    append([]uint64(nil), db.freed...),
+		freedSet: freedSet,
+		npages:   db.p.npages,
+	}
+}
+
+func (db *DB) restoreTxn(st txnState) {
+	db.root = st.root
+	db.pending = st.pending
+	db.free = st.free
+	db.freed = st.freed
+	db.freedSet = st.freedSet
+	db.p.npages = st.npages
+}
+
 // Set stores key=val, replacing any previous value, and returns only after the
 // commit is durable (fsync has returned).
 func (db *DB) Set(key, val []byte) error {
@@ -244,12 +283,15 @@ func (db *DB) Set(key, val []byte) error {
 		db.root = db.newPage(leaf)
 		return db.commit()
 	}
+	st := db.snapshotTxn()
 	root, err := db.getPage(db.root)
 	if err != nil {
+		db.restoreTxn(st)
 		return err
 	}
 	nroot, err := db.tree.insert(root, key, val)
 	if err != nil {
+		db.restoreTxn(st)
 		return err
 	}
 	if overfull(nroot) {
@@ -278,12 +320,15 @@ func (db *DB) Del(key []byte) (bool, error) {
 	if db.root == 0 {
 		return false, nil
 	}
+	st := db.snapshotTxn()
 	root, err := db.getPage(db.root)
 	if err != nil {
+		db.restoreTxn(st)
 		return false, err
 	}
 	nroot, ok, err := db.tree.delete(root, key)
 	if err != nil || !ok {
+		db.restoreTxn(st)
 		return false, err
 	}
 	oldRoot := db.root
