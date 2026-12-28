@@ -21,9 +21,9 @@ jobs:
       - name: build
         run: go build ./...
       - name: unit tests
-        run: go test ./... -run 'TestSetGetDelete|TestReopen|TestEmptyValueAndBigEntry|TestFileSizeBounded|TestSnapshotDoesNotMove|TestLongLivedReader' -count=1 -v
+        run: go test ./... -count=1 -v
       - name: race detector
-        run: go test ./... -run 'TestSnapshotDoesNotMove|TestLongLivedReader' -count=1 -race
+        run: go test ./... -count=1 -race
 
   crash:
     runs-on: ubuntu-latest
