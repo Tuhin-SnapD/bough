@@ -573,7 +573,7 @@
   $("btnResetDb").addEventListener("click", async () => {
     if (!confirm("Delete the current database file and start empty?")) return;
     try {
-      const res = await api("/api/reset", { method: "POST" });
+      const res = await api("/api/reset", { method: "POST", body: JSON.stringify({ confirm: state.info.path }) });
       state.info = res.info;
       state.lastDiff = null;
       state.history = [];
@@ -932,7 +932,7 @@
     btn.disabled = true;
     $("crashPointsTbody").innerHTML = `<tr><td colspan="8" class="muted">Running deterministic sweep across every commit point…</td></tr>`;
     try {
-      const res = await api("/api/crash/points", { method: "POST" });
+      const res = await api("/api/crash/points", { method: "POST", body: JSON.stringify({}) });
       $("crashPointsTbody").innerHTML = res.results.map((r) => `
         <tr>
           <td class="mono muted">${r.pointIndex}</td>
