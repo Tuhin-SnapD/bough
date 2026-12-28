@@ -167,13 +167,16 @@ type Tx struct {
 // View runs fn against a consistent snapshot of the store. Readers do not block
 // each other and do not block writers.
 func (db *DB) View(fn func(*Tx) error) error {
-	snap := db.cur.Load()
-	if snap == nil {
-		return errCorrupt("store is not open")
-	}
 	db.snapMu.Lock()
 	db.snapCount++
+	snap := db.cur.Load()
 	db.snapMu.Unlock()
+	if snap == nil {
+		db.snapMu.Lock()
+		db.snapCount--
+		db.snapMu.Unlock()
+		return errCorrupt("store is not open")
+	}
 	defer func() {
 		db.snapMu.Lock()
 		db.snapCount--
@@ -446,7 +449,9 @@ func (db *DB) commit() error {
 	}
 	crashPoint("after meta fsync")
 	db.meta = m
+	db.snapMu.Lock()
 	db.cur.Store(&snapshot{root: db.root, npages: db.p.npages})
+	db.snapMu.Unlock()
 	db.free = newFree
 	db.pendingList = newPending
 	db.chainPages = append(freeChain, pendingChain...)
