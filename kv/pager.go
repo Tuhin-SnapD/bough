@@ -5,9 +5,12 @@ import (
 	"os"
 )
 
-// pager owns the file. Pages are append-only: a page id is never reused, so a
-// page that belonged to a previous version of the tree is never overwritten by
-// a newer one. Space reuse is the free list's job and is not implemented yet.
+// pager owns the file. A page comes from the reusable free list when one is
+// available and no reader snapshot is live; otherwise it is appended. Pages
+// freed by a commit wait one generation in the pending list before becoming
+// reusable, so a commit or crash fallback cannot overwrite a page it still
+// needs. See kv/freelist.go for the chain format and the Pending -> Reusable
+// -> Chain flow in commit.
 type pager struct {
 	f      *os.File
 	npages uint64
