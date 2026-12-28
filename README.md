@@ -280,7 +280,9 @@ KV_CRASH_ITERATIONS=60 go test ./... -run TestCrashRecovery -count=1 -v -timeout
 
 `bough` is intentionally the storage engine layer — honest about its boundaries rather than half-implementing layers above it:
 
-- Single writer at a time (writes serialize on a mutex; snapshot readers are lock-free).
+- Single writer at a time: writes serialize on a mutex, snapshot readers are lock-free,
+  and `Open` takes an exclusive `flock` on the file so a second process/store gets a
+  clear error instead of silently losing acknowledged writes; `Close` releases it.
 - No multi-key write transactions yet (`Set` and `Del` each commit individually).
 - `Del` unlinks emptied nodes but does not merge underfull siblings.
 - No range scan API beyond full ordered `Ascend`.
