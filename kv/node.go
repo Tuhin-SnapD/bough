@@ -41,6 +41,53 @@ func (n node) typ() byte      { return n[0] }
 func (n node) nkeys() int     { return int(binary.LittleEndian.Uint16(n[1:3])) }
 func (n node) setNkeys(k int) { binary.LittleEndian.PutUint16(n[1:3], uint16(k)) }
 
+// validateNode verifies that every encoded length fits inside the page before
+// the accessors slice the page. Callers that have a page id use validateNodeAt
+// so corruption errors name the page.
+func validateNodeAt(id uint64, n node) error {
+	switch n.typ() {
+	case bnLeaf:
+		off := headSize
+		for i := 0; i < n.nkeys(); i++ {
+			if off+6 > len(n) {
+				return errCorrupt(
+					"page %d: leaf entry %d offset %d overflows page size %d",
+					id, i, off, len(n))
+			}
+			kl := int(binary.LittleEndian.Uint16(n[off:]))
+			if off+6+kl > len(n) {
+				return errCorrupt(
+					"page %d: leaf key length %d at entry %d overflows page size %d",
+					id, kl, i, len(n))
+			}
+			vl := int(binary.LittleEndian.Uint32(n[off+2:]))
+			if off+6+kl+vl > len(n) {
+				return errCorrupt(
+					"page %d: leaf value length %d at entry %d overflows page size %d",
+					id, vl, i, len(n))
+			}
+			off += 6 + kl + vl
+		}
+	case bnInternal:
+		off := headSize
+		for i := 0; i < n.nkeys(); i++ {
+			if off+10 > len(n) {
+				return errCorrupt(
+					"page %d: internal entry %d offset %d overflows page size %d",
+					id, i, off, len(n))
+			}
+			kl := int(binary.LittleEndian.Uint16(n[off+8:]))
+			if off+10+kl > len(n) {
+				return errCorrupt(
+					"page %d: internal key length %d at entry %d overflows page size %d",
+					id, kl, i, len(n))
+			}
+			off += 10 + kl
+		}
+	}
+	return nil
+}
+
 // leafEntry returns the key and value at position i, and the offset just past it.
 func leafEntry(n node, i int) (k, v []byte, next int) {
 	off := headSize
