@@ -13,6 +13,7 @@ import (
 	"sort"
 	"sync"
 	"sync/atomic"
+	"syscall"
 )
 
 // DB is one open store. A single writer lock serialises commits so they have
@@ -65,6 +66,10 @@ func Open(path string) (*DB, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("kv: %s is already open by another store: %w", path, err)
 	}
 	db := &DB{f: f, path: path, pending: map[uint64]node{}, crashAfter: -1}
 	db.p = &pager{f: f, npages: firstDataPg}
