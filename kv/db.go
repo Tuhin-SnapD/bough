@@ -91,6 +91,11 @@ func Open(path string) (*DB, error) {
 		}
 	}
 	if !haveMet {
+		if n == 2*pageSize {
+			f.Close()
+			return nil, errCorrupt(
+				"both meta pages failed to decode: slot A (page 0) and slot B (page 1)")
+		}
 		// A brand new file: lay down the first meta page and make it durable.
 		m := meta{seq: 1, root: 0, npages: firstDataPg}
 		if err := db.p.writeAt(metaSlotA, encodeMeta(m)); err != nil {
