@@ -102,10 +102,11 @@ func main() {
 		fmt.Printf("ok: %d keys, %d pages\n", keys, store.Stats().Pages)
 	case "crash":
 		n := db.Int("n", 20, "how many times to kill the writer")
+		force := db.Bool("force", false, "allow replacing an existing store")
 		if err := db.Parse(args); err != nil {
 			os.Exit(2)
 		}
-		check(crashDemo(*path, *n))
+		check(crashDemo(*path, *n, *force))
 	case "ui":
 		addr := db.String("addr", "127.0.0.1:8080", "listen address for the web UI")
 		openBrowser := db.Bool("open", false, "open the UI in the default browser")
@@ -133,7 +134,9 @@ func usage() {
   keys            print every key in order
   stats           print page and key counts
   verify          check every structural invariant
-  crash -n N      kill the writer with SIGKILL N times and check nothing acknowledged was lost
+  crash -n N [-force]
+                  kill the writer with SIGKILL N times and check nothing acknowledged was lost;
+                  refuses to replace an existing store with more than two pages unless -force
   ui -addr ADDR   launch the interactive web UI to inspect and operate the store
 
 `)
@@ -182,7 +185,15 @@ func worker(path, ackPath string) error {
 	}
 }
 
-func crashDemo(path string, iterations int) error {
+func crashDemo(path string, iterations int, force bool) error {
+	if info, err := os.Stat(path); err == nil {
+		pageSize := int64(kv.PageSizeBytes)
+		pages := (info.Size() + pageSize - 1) / pageSize
+		if pages > 2 && !force {
+			return fmt.Errorf("%s contains an existing store (%d pages); crash would delete it "+
+				"and replace it with a demo store; use -force to allow this", path, pages)
+		}
+	}
 	ackPath := path + ".ack"
 	_ = os.Remove(path)
 	_ = os.Remove(ackPath)
