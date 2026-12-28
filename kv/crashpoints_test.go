@@ -29,7 +29,7 @@ func TestCrashAtEveryCommitPoint(t *testing.T) {
 		}
 
 		// Now commit once more with the crash scheduled inside it.
-		crashAfter, crashCount = point, 0
+		db.crashAfter, db.crashCount = point, 0
 		crashed := func() (hit bool) {
 			defer func() {
 				if r := recover(); r != nil {
@@ -41,7 +41,7 @@ func TestCrashAtEveryCommitPoint(t *testing.T) {
 			}
 			return false
 		}()
-		crashAfter = -1
+		db.crashAfter = -1
 		if err := db.Close(); err != nil {
 			t.Fatalf("point %d: close: %v", point, err)
 		}
